@@ -1,0 +1,624 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-bs-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>NFL Dashboard - Resultados & Classificação</title>
+  <!-- Bootstrap 5 CSS -->
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <!-- PapaParse para leitura rápida de CSV -->
+  <script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
+  <style>
+    body {
+      background-color: #0f1115;
+      color: #e4e6eb;
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    }
+    .navbar {
+      background-color: #161920;
+      border-bottom: 1px solid #2a2f3a;
+    }
+    .game-card, .division-card {
+      background-color: #181b22;
+      border: 1px solid #2a2f3a;
+      border-radius: 10px;
+    }
+    .game-card {
+      transition: transform 0.15s ease, border-color 0.15s ease;
+    }
+    .game-card:hover {
+      transform: translateY(-2px);
+      border-color: #495057;
+    }
+    .team-logo {
+      width: 38px;
+      height: 38px;
+      object-fit: contain;
+    }
+    .table-logo {
+      width: 22px;
+      height: 22px;
+      object-fit: contain;
+    }
+    .score {
+      font-size: 1.35rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+    .winner {
+      color: #ffffff;
+    }
+    .loser {
+      color: #6c757d;
+    }
+    .badge-week {
+      background-color: #232834;
+      color: #9ba3b0;
+      font-weight: 500;
+    }
+    .nav-pills .nav-link {
+      color: #9ba3b0;
+      border: 1px solid transparent;
+    }
+    .nav-pills .nav-link.active {
+      background-color: #232834;
+      color: #ffffff;
+      border-color: #3a4254;
+    }
+    .standings-table th, .standings-table td {
+      font-variant-numeric: tabular-nums;
+      vertical-align: middle;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Cabeçalho -->
+  <nav class="navbar navbar-expand-lg py-3 mb-4">
+    <div class="container">
+      <span class="navbar-brand fw-bold d-flex align-items-center gap-2 text-white">
+        🏈 NFL Data Explorer
+      </span>
+      <span class="text-secondary small" id="status-badge">Carregando base de dados...</span>
+    </div>
+  </nav>
+
+  <div class="container pb-5">
+    <!-- Abas Principais -->
+    <ul class="nav nav-pills mb-3 gap-2" id="mainTabs">
+      <li class="nav-item">
+        <button class="nav-link active fw-semibold" id="tab-games-btn" type="button">Jogos e Resultados</button>
+      </li>
+      <li class="nav-item">
+        <button class="nav-link fw-semibold" id="tab-standings-btn" type="button">Classificação (Divisões)</button>
+      </li>
+    </ul>
+
+    <!-- Filtros -->
+    <div class="card bg-dark border-secondary-subtle p-3 mb-4">
+      <div class="row g-3 align-items-end">
+        <div class="col-md-3">
+          <label for="seasonSelect" class="form-label small text-secondary fw-semibold">Temporada</label>
+          <select id="seasonSelect" class="form-select bg-body-tertiary border-secondary-subtle"></select>
+        </div>
+
+        <!-- Filtros exclusivos da aba de Jogos -->
+        <div class="col-md-3 game-only-filter">
+          <label for="weekSelect" class="form-label small text-secondary fw-semibold">Semana / Fase</label>
+          <select id="weekSelect" class="form-select bg-body-tertiary border-secondary-subtle"></select>
+        </div>
+        <div class="col-md-4 game-only-filter">
+          <label for="teamSelect" class="form-label small text-secondary fw-semibold">Filtrar por Time</label>
+          <select id="teamSelect" class="form-select bg-body-tertiary border-secondary-subtle">
+            <option value="ALL">Todos os times</option>
+          </select>
+        </div>
+
+        <!-- Filtro de conferência na aba de Classificação -->
+        <div class="col-md-3 standings-only-filter d-none">
+          <label for="confSelect" class="form-label small text-secondary fw-semibold">Conferência</label>
+          <select id="confSelect" class="form-select bg-body-tertiary border-secondary-subtle">
+            <option value="ALL">AFC e NFC</option>
+            <option value="AFC">Apenas AFC</option>
+            <option value="NFC">Apenas NFC</option>
+          </select>
+        </div>
+
+        <div class="col-md-2 d-grid">
+          <button id="resetBtn" class="btn btn-outline-secondary">Limpar Filtros</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Spinner de Carregamento -->
+    <div id="loader" class="text-center py-5">
+      <div class="spinner-border text-primary" role="status"></div>
+      <p class="mt-2 text-secondary">Baixando resultados históricos e atuais da NFL...</p>
+    </div>
+
+    <!-- SEÇÃO 1: JOGOS -->
+    <div id="gamesSection" class="d-none">
+      <div class="d-flex justify-content-between align-items-center mb-3">
+        <h5 class="mb-0 fw-semibold" id="sectionTitle">Jogos</h5>
+        <span class="text-secondary small" id="gamesCount">0 partidas</span>
+      </div>
+      <div id="gamesGrid" class="row g-3"></div>
+    </div>
+
+    <!-- SEÇÃO 2: CLASSIFICAÇÃO -->
+    <div id="standingsSection" class="d-none">
+      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <h5 class="mb-0 fw-semibold" id="standingsTitle">Classificação por Divisão</h5>
+        <span class="text-secondary small">Baseado em jogos da temporada regular (REG)</span>
+      </div>
+      <div id="standingsGrid" class="row g-4"></div>
+    </div>
+  </div>
+
+  <script>
+    const CSV_URL = 'https://raw.githubusercontent.com/nflverse/nfldata/master/data/games.csv';
+
+    let allGames = [];
+    let currentTab = 'games';
+
+    const teamLogoMap = {
+      'ARI': 'ari', 'ATL': 'atl', 'BAL': 'bal', 'BUF': 'buf',
+      'CAR': 'car', 'CHI': 'chi', 'CIN': 'cin', 'CLE': 'cle',
+      'DAL': 'dal', 'DEN': 'den', 'DET': 'det', 'GB': 'gb',
+      'HOU': 'hou', 'IND': 'ind', 'JAX': 'jax', 'KC': 'kc',
+      'LA': 'lar', 'LAR': 'lar', 'LAC': 'lac', 'SD': 'lac',
+      'LV': 'lv', 'OAK': 'lv', 'MIA': 'mia', 'MIN': 'min',
+      'NE': 'ne', 'NO': 'no', 'NYG': 'nyg', 'NYJ': 'nyj',
+      'PHI': 'phi', 'PIT': 'pit', 'SEA': 'sea', 'SF': 'sf',
+      'STL': 'lar', 'TB': 'tb', 'TEN': 'ten', 'WAS': 'wsh'
+    };
+
+    const teamNames = {
+      'ARI': 'Arizona Cardinals', 'ATL': 'Atlanta Falcons', 'BAL': 'Baltimore Ravens',
+      'BUF': 'Buffalo Bills', 'CAR': 'Carolina Panthers', 'CHI': 'Chicago Bears',
+      'CIN': 'Cincinnati Bengals', 'CLE': 'Cleveland Browns', 'DAL': 'Dallas Cowboys',
+      'DEN': 'Denver Broncos', 'DET': 'Detroit Lions', 'GB': 'Green Bay Packers',
+      'HOU': 'Houston Texans', 'IND': 'Indianapolis Colts', 'JAX': 'Jacksonville Jaguars',
+      'KC': 'Kansas City Chiefs', 'LA': 'Los Angeles Rams', 'LAR': 'Los Angeles Rams',
+      'LAC': 'Los Angeles Chargers', 'LV': 'Las Vegas Raiders', 'OAK': 'Oakland Raiders',
+      'MIA': 'Miami Dolphins', 'MIN': 'Minnesota Vikings', 'NE': 'New England Patriots',
+      'NO': 'New Orleans Saints', 'NYG': 'New York Giants', 'NYJ': 'New York Jets',
+      'PHI': 'Philadelphia Eagles', 'PIT': 'Pittsburgh Steelers', 'SEA': 'Seattle Seahawks',
+      'SF': 'San Francisco 49ers', 'STL': 'St. Louis Rams', 'TB': 'Tampa Bay Buccaneers',
+      'TEN': 'Tennessee Titans', 'WAS': 'Washington Commanders', 'SD': 'San Diego Chargers'
+    };
+
+    // Divisões padrão da NFL (com suporte a realinhamentos históricos básicos)
+    const divisionInfo = {
+      'BUF': { conf: 'AFC', div: 'AFC East' },
+      'MIA': { conf: 'AFC', div: 'AFC East' },
+      'NE':  { conf: 'AFC', div: 'AFC East' },
+      'NYJ': { conf: 'AFC', div: 'AFC East' },
+
+      'BAL': { conf: 'AFC', div: 'AFC North' },
+      'CIN': { conf: 'AFC', div: 'AFC North' },
+      'CLE': { conf: 'AFC', div: 'AFC North' },
+      'PIT': { conf: 'AFC', div: 'AFC North' },
+
+      'HOU': { conf: 'AFC', div: 'AFC South' },
+      'IND': { conf: 'AFC', div: 'AFC South' },
+      'JAX': { conf: 'AFC', div: 'AFC South' },
+      'TEN': { conf: 'AFC', div: 'AFC South' },
+
+      'DEN': { conf: 'AFC', div: 'AFC West' },
+      'KC':  { conf: 'AFC', div: 'AFC West' },
+      'LV':  { conf: 'AFC', div: 'AFC West' },
+      'OAK': { conf: 'AFC', div: 'AFC West' },
+      'LAC': { conf: 'AFC', div: 'AFC West' },
+      'SD':  { conf: 'AFC', div: 'AFC West' },
+
+      'DAL': { conf: 'NFC', div: 'NFC East' },
+      'NYG': { conf: 'NFC', div: 'NFC East' },
+      'PHI': { conf: 'NFC', div: 'NFC East' },
+      'WAS': { conf: 'NFC', div: 'NFC East' },
+
+      'CHI': { conf: 'NFC', div: 'NFC North' },
+      'DET': { conf: 'NFC', div: 'NFC North' },
+      'GB':  { conf: 'NFC', div: 'NFC North' },
+      'MIN': { conf: 'NFC', div: 'NFC North' },
+
+      'ATL': { conf: 'NFC', div: 'NFC South' },
+      'CAR': { conf: 'NFC', div: 'NFC South' },
+      'NO':  { conf: 'NFC', div: 'NFC South' },
+      'TB':  { conf: 'NFC', div: 'NFC South' },
+
+      'ARI': { conf: 'NFC', div: 'NFC West' },
+      'LA':  { conf: 'NFC', div: 'NFC West' },
+      'LAR': { conf: 'NFC', div: 'NFC West' },
+      'STL': { conf: 'NFC', div: 'NFC West' },
+      'SEA': { conf: 'NFC', div: 'NFC West' },
+      'SF':  { conf: 'NFC', div: 'NFC West' }
+    };
+
+    function getDivisionData(teamAbbr, seasonYear) {
+      const year = Number(seasonYear);
+      // Ajustes pré-2002 (antes do alinhamento de 8 divisões)
+      if (year < 2002) {
+        if (teamAbbr === 'IND') return { conf: 'AFC', div: 'AFC East' };
+        if (teamAbbr === 'SEA') return { conf: 'AFC', div: 'AFC West' };
+        if (teamAbbr === 'TB')  return { conf: 'NFC', div: 'NFC Central' };
+        if (['CHI', 'DET', 'GB', 'MIN'].includes(teamAbbr)) return { conf: 'NFC', div: 'NFC Central' };
+        if (['ATL', 'CAR', 'NO', 'SF', 'STL', 'LA'].includes(teamAbbr)) return { conf: 'NFC', div: 'NFC West' };
+      }
+      return divisionInfo[teamAbbr] || { conf: 'NFC', div: 'Outras' };
+    }
+
+    function getLogoUrl(abbr) {
+      const code = teamLogoMap[abbr] || abbr.toLowerCase();
+      return `https://a.espncdn.com/i/teamlogos/nfl/500/${code}.png`;
+    }
+
+    function formatWeekLabel(gameType, week) {
+      if (gameType === 'REG') return `Semana ${week}`;
+      if (gameType === 'WC') return 'Wild Card';
+      if (gameType === 'DIV') return 'Divisional Round';
+      if (gameType === 'CON') return 'Conference Championship';
+      if (gameType === 'SB') return 'Super Bowl';
+      return `Semana ${week} (${gameType})`;
+    }
+
+    function formatDate(dateStr) {
+      if (!dateStr) return '';
+      const [year, month, day] = dateStr.split('-');
+      return `${day}/${month}/${year}`;
+    }
+
+    Papa.parse(CSV_URL, {
+      download: true,
+      header: true,
+      skipEmptyLines: true,
+      complete: function(results) {
+        allGames = results.data.filter(g => g.season && g.home_team && g.away_team);
+        document.getElementById('loader').classList.add('d-none');
+        document.getElementById('status-badge').textContent = `${allGames.length.toLocaleString('pt-BR')} jogos carregados`;
+        initTabsAndFilters();
+        switchTab('games');
+      },
+      error: function() {
+        document.getElementById('loader').innerHTML = `
+          <div class="alert alert-danger">
+            Erro ao carregar os dados. Verifique se a rede da empresa não bloqueia o acesso ao GitHub (raw.githubusercontent.com).
+          </div>`;
+      }
+    });
+
+    function initTabsAndFilters() {
+      document.getElementById('tab-games-btn').addEventListener('click', () => switchTab('games'));
+      document.getElementById('tab-standings-btn').addEventListener('click', () => switchTab('standings'));
+
+      const seasonSelect = document.getElementById('seasonSelect');
+      const seasons = [...new Set(allGames.map(g => g.season))].sort((a, b) => b - a);
+
+      seasons.forEach(season => {
+        const opt = document.createElement('option');
+        opt.value = season;
+        opt.textContent = `Temporada ${season}`;
+        seasonSelect.appendChild(opt);
+      });
+
+      seasonSelect.addEventListener('change', () => {
+        updateWeeksAndTeams();
+        renderCurrentView();
+      });
+
+      document.getElementById('weekSelect').addEventListener('change', renderGames);
+      document.getElementById('teamSelect').addEventListener('change', renderGames);
+      document.getElementById('confSelect').addEventListener('change', renderStandings);
+
+      document.getElementById('resetBtn').addEventListener('click', () => {
+        document.getElementById('teamSelect').value = 'ALL';
+        document.getElementById('confSelect').value = 'ALL';
+        updateWeeksAndTeams();
+        renderCurrentView();
+      });
+
+      updateWeeksAndTeams();
+    }
+
+    function switchTab(tab) {
+      currentTab = tab;
+      const isGames = tab === 'games';
+
+      document.getElementById('tab-games-btn').classList.toggle('active', isGames);
+      document.getElementById('tab-standings-btn').classList.toggle('active', !isGames);
+
+      document.getElementById('gamesSection').classList.toggle('d-none', !isGames);
+      document.getElementById('standingsSection').classList.toggle('d-none', isGames);
+
+      document.querySelectorAll('.game-only-filter').forEach(el => el.classList.toggle('d-none', !isGames));
+      document.querySelectorAll('.standings-only-filter').forEach(el => el.classList.toggle('d-none', isGames));
+
+      renderCurrentView();
+    }
+
+    function renderCurrentView() {
+      if (currentTab === 'games') {
+        renderGames();
+      } else {
+        renderStandings();
+      }
+    }
+
+    function updateWeeksAndTeams() {
+      const selectedSeason = document.getElementById('seasonSelect').value;
+      const seasonGames = allGames.filter(g => g.season === selectedSeason);
+
+      const weekSelect = document.getElementById('weekSelect');
+      weekSelect.innerHTML = '<option value="ALL">Todas as semanas</option>';
+
+      const weeksMap = new Map();
+      seasonGames.forEach(g => {
+        if (!weeksMap.has(g.week)) {
+          weeksMap.set(g.week, formatWeekLabel(g.game_type, g.week));
+        }
+      });
+
+      [...weeksMap.entries()]
+        .sort((a, b) => Number(a[0]) - Number(b[0]))
+        .forEach(([weekNum, label]) => {
+          const opt = document.createElement('option');
+          opt.value = weekNum;
+          opt.textContent = label;
+          weekSelect.appendChild(opt);
+        });
+
+      const playedWeeks = seasonGames
+        .filter(g => g.home_score !== '' && g.away_score !== '')
+        .map(g => Number(g.week));
+
+      if (playedWeeks.length > 0) {
+        weekSelect.value = String(Math.max(...playedWeeks));
+      }
+
+      const teamSelect = document.getElementById('teamSelect');
+      const currentTeam = teamSelect.value;
+      teamSelect.innerHTML = '<option value="ALL">Todos os times</option>';
+
+      const teamsSet = new Set();
+      seasonGames.forEach(g => {
+        teamsSet.add(g.home_team);
+        teamsSet.add(g.away_team);
+      });
+
+      [...teamsSet].sort().forEach(abbr => {
+        const opt = document.createElement('option');
+        opt.value = abbr;
+        opt.textContent = `${teamNames[abbr] || abbr} (${abbr})`;
+        teamSelect.appendChild(opt);
+      });
+
+      if (teamsSet.has(currentTeam)) {
+        teamSelect.value = currentTeam;
+      }
+    }
+
+    function renderGames() {
+      const selectedSeason = document.getElementById('seasonSelect').value;
+      const selectedWeek = document.getElementById('weekSelect').value;
+      const selectedTeam = document.getElementById('teamSelect').value;
+
+      let filtered = allGames.filter(g => g.season === selectedSeason);
+
+      if (selectedWeek !== 'ALL') {
+        filtered = filtered.filter(g => g.week === selectedWeek);
+      }
+
+      if (selectedTeam !== 'ALL') {
+        filtered = filtered.filter(g => g.home_team === selectedTeam || g.away_team === selectedTeam);
+      }
+
+      const grid = document.getElementById('gamesGrid');
+      grid.innerHTML = '';
+
+      document.getElementById('gamesCount').textContent = `${filtered.length} partida(s)`;
+      const weekText = selectedWeek === 'ALL' ? 'Todas as Semanas' : document.getElementById('weekSelect').selectedOptions[0].text;
+      document.getElementById('sectionTitle').textContent = `NFL ${selectedSeason} • ${weekText}`;
+
+      if (filtered.length === 0) {
+        grid.innerHTML = `<div class="col-12 text-center text-secondary py-4">Nenhum jogo encontrado para este filtro.</div>`;
+        return;
+      }
+
+      filtered.forEach(game => {
+        const hasScore = game.home_score !== '' && game.away_score !== '';
+        const homeScore = hasScore ? Number(game.home_score) : '-';
+        const awayScore = hasScore ? Number(game.away_score) : '-';
+
+        const homeWin = hasScore && homeScore > awayScore;
+        const awayWin = hasScore && awayScore > homeScore;
+
+        const awayClass = !hasScore ? '' : (awayWin ? 'winner' : 'loser');
+        const homeClass = !hasScore ? '' : (homeWin ? 'winner' : 'loser');
+
+        const otBadge = (game.overtime === '1') ? `<span class="badge bg-warning text-dark ms-1">OT</span>` : '';
+        const statusText = hasScore ? `Final ${otBadge}` : `${game.gametime || 'Horário a definir'}`;
+
+        const card = `
+          <div class="col-md-6 col-lg-4">
+            <div class="game-card p-3 h-100 d-flex flex-column justify-content-between">
+              <div class="d-flex justify-content-between align-items-center mb-3 pb-2 border-bottom border-secondary-subtle">
+                <span class="badge badge-week">${formatWeekLabel(game.game_type, game.week)}</span>
+                <span class="small text-secondary">${formatDate(game.gameday)} • ${statusText}</span>
+              </div>
+
+              <div class="d-flex justify-content-between align-items-center mb-2 ${awayClass}">
+                <div class="d-flex align-items-center gap-2">
+                  <img src="${getLogoUrl(game.away_team)}" alt="${game.away_team}" class="team-logo" onerror="this.style.display='none'">
+                  <div>
+                    <div class="fw-semibold">${teamNames[game.away_team] || game.away_team}</div>
+                    <div class="small text-secondary">${game.away_team} (Visitante)</div>
+                  </div>
+                </div>
+                <div class="score">${awayScore}</div>
+              </div>
+
+              <div class="d-flex justify-content-between align-items-center ${homeClass}">
+                <div class="d-flex align-items-center gap-2">
+                  <img src="${getLogoUrl(game.home_team)}" alt="${game.home_team}" class="team-logo" onerror="this.style.display='none'">
+                  <div>
+                    <div class="fw-semibold">${teamNames[game.home_team] || game.home_team}</div>
+                    <div class="small text-secondary">${game.home_team} (Casa)</div>
+                  </div>
+                </div>
+                <div class="score">${homeScore}</div>
+              </div>
+
+              ${game.stadium ? `<div class="mt-3 pt-2 border-top border-secondary-subtle small text-secondary text-truncate">🏟️ ${game.stadium}</div>` : ''}
+            </div>
+          </div>
+        `;
+        grid.insertAdjacentHTML('beforeend', card);
+      });
+    }
+
+    function renderStandings() {
+      const selectedSeason = document.getElementById('seasonSelect').value;
+      const selectedConf = document.getElementById('confSelect').value;
+
+      document.getElementById('standingsTitle').textContent = `Classificação NFL ${selectedSeason}`;
+
+      const regGames = allGames.filter(
+        g => g.season === selectedSeason &&
+             g.game_type === 'REG' &&
+             g.home_score !== '' &&
+             g.away_score !== ''
+      );
+
+      const statsMap = new Map();
+
+      function ensureTeam(abbr) {
+        if (!statsMap.has(abbr)) {
+          const info = getDivisionData(abbr, selectedSeason);
+          statsMap.set(abbr, {
+            abbr,
+            name: teamNames[abbr] || abbr,
+            conf: info.conf,
+            div: info.div,
+            w: 0,
+            l: 0,
+            t: 0,
+            pf: 0,
+            pa: 0
+          });
+        }
+        return statsMap.get(abbr);
+      }
+
+      regGames.forEach(g => {
+        const home = ensureTeam(g.home_team);
+        const away = ensureTeam(g.away_team);
+        const hs = Number(g.home_score);
+        const as = Number(g.away_score);
+
+        home.pf += hs;
+        home.pa += as;
+        away.pf += as;
+        away.pa += hs;
+
+        if (hs > as) {
+          home.w += 1;
+          away.l += 1;
+        } else if (as > hs) {
+          away.w += 1;
+          home.l += 1;
+        } else {
+          home.t += 1;
+          away.t += 1;
+        }
+      });
+
+      const divisionsMap = new Map();
+
+      [...statsMap.values()].forEach(team => {
+        if (selectedConf !== 'ALL' && team.conf !== selectedConf) return;
+        const gamesPlayed = team.w + team.l + team.t;
+        team.pct = gamesPlayed > 0 ? ((team.w + 0.5 * team.t) / gamesPlayed) : 0;
+        team.diff = team.pf - team.pa;
+
+        if (!divisionsMap.has(team.div)) {
+          divisionsMap.set(team.div, []);
+        }
+        divisionsMap.get(team.div).push(team);
+      });
+
+      const grid = document.getElementById('standingsGrid');
+      grid.innerHTML = '';
+
+      const orderedDivisions = [...divisionsMap.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+
+      if (orderedDivisions.length === 0) {
+        grid.innerHTML = `<div class="col-12 text-center text-secondary py-4">Sem dados de classificação para esta temporada.</div>`;
+        return;
+      }
+
+      orderedDivisions.forEach(([divName, teams]) => {
+        teams.sort((a, b) => {
+          if (b.pct !== a.pct) return b.pct - a.pct;
+          if (b.w !== a.w) return b.w - a.w;
+          if (b.diff !== a.diff) return b.diff - a.diff;
+          return b.pf - a.pf;
+        });
+
+        const rowsHtml = teams.map((t, idx) => `
+          <tr>
+            <td class="text-secondary fw-semibold">${idx + 1}</td>
+            <td>
+              <div class="d-flex align-items-center gap-2">
+                <img src="${getLogoUrl(t.abbr)}" alt="${t.abbr}" class="table-logo" onerror="this.style.display='none'">
+                <span class="fw-semibold">${t.name}</span>
+                <span class="badge bg-secondary-subtle text-secondary-emphasis d-none d-sm-inline">${t.abbr}</span>
+              </div>
+            </td>
+            <td class="text-center fw-bold">${t.w}</td>
+            <td class="text-center">${t.l}</td>
+            <td class="text-center">${t.t}</td>
+            <td class="text-center">${t.pct.toFixed(3).replace(/^0/, '')}</td>
+            <td class="text-center d-none d-sm-table-cell">${t.pf}</td>
+            <td class="text-center d-none d-sm-table-cell">${t.pa}</td>
+            <td class="text-center ${t.diff > 0 ? 'text-success' : (t.diff < 0 ? 'text-danger' : 'text-secondary')}">
+              ${t.diff > 0 ? `+${t.diff}` : t.diff}
+            </td>
+          </tr>
+        `).join('');
+
+        const cardHtml = `
+          <div class="col-lg-6">
+            <div class="division-card p-3 h-100">
+              <div class="d-flex justify-content-between align-items-center mb-2 pb-2 border-bottom border-secondary-subtle">
+                <h6 class="mb-0 fw-bold">${divName}</h6>
+                <span class="small text-secondary">V-D-E • % • Saldo</span>
+              </div>
+              <div class="table-responsive">
+                <table class="table table-dark table-hover table-sm standings-table mb-0">
+                  <thead>
+                    <tr class="text-secondary small">
+                      <th>#</th>
+                      <th>Time</th>
+                      <th class="text-center">V</th>
+                      <th class="text-center">D</th>
+                      <th class="text-center">E</th>
+                      <th class="text-center">PCT</th>
+                      <th class="text-center d-none d-sm-table-cell">PF</th>
+                      <th class="text-center d-none d-sm-table-cell">PA</th>
+                      <th class="text-center">SG</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${rowsHtml}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        `;
+        grid.insertAdjacentHTML('beforeend', cardHtml);
+      });
+    }
+  </script>
+</body>
+</html>
